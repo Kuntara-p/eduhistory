@@ -957,7 +957,50 @@ function loadData() {
     state.selectedStudentFilterClass = savedActiveRoom;
   }
 
+  cleanupLegacyP6NovAttendance(P6_NOV_CLEANUP_LOCAL_KEY);
   saveLocalData();
+}
+
+const P6_NOV_LEGACY_DATES = ['2026-11-05', '2026-11-12'];
+const P6_NOV_CLEANUP_LOCAL_KEY = 'hist_cleanup_p6_nov05_12_local_v1';
+const P6_NOV_CLEANUP_CLOUD_KEY = 'hist_cleanup_p6_nov05_12_cloud_v1';
+
+/**
+ * ล้างบันทึกเช็คชื่อเก่าของ ป.6 ในวันที่ 5 และ 12 พ.ย. 2569 (วันพฤหัสบดี)
+ * เมื่อภาคเรียนที่ 2 เปลี่ยนตารางสอนของ ป.6 เป็นวันศุกร์แล้ว (คงข้อมูลของ ป.5 ไว้ตามเดิม)
+ */
+function cleanupLegacyP6NovAttendance(storageFlagKey) {
+  if (localStorage.getItem(storageFlagKey)) return false;
+  const subjKey = state.currentSubjectKey || 'history';
+  const p6Term2Days = typeof getGradeTeachingDays === 'function'
+    ? getGradeTeachingDays(subjKey, 'ป.6', '2')
+    : [];
+  if (p6Term2Days.includes('วันพฤหัสบดี')) return false;
+
+  const p6StudentIds = new Set(
+    (state.students || [])
+      .filter(s => s.grade === 'ป.6')
+      .map(s => s.id)
+  );
+  ['P61-01', 'P61-02', 'P61-03', 'P61-04', 'P61-05', 'P61-06', 'P61-07'].forEach(id => p6StudentIds.add(id));
+
+  let changed = false;
+  P6_NOV_LEGACY_DATES.forEach(dateStr => {
+    const dayRec = state.attendance && state.attendance[dateStr];
+    if (!dayRec) return;
+    p6StudentIds.forEach(stId => {
+      if (Object.prototype.hasOwnProperty.call(dayRec, stId)) {
+        delete dayRec[stId];
+        changed = true;
+      }
+    });
+    if (Object.keys(dayRec).length === 0) {
+      delete state.attendance[dateStr];
+    }
+  });
+
+  localStorage.setItem(storageFlagKey, '1');
+  return changed;
 }
 
 function saveLocalData(skipCloudSync = false) {
@@ -1065,7 +1108,9 @@ async function pullFromSupabase() {
       if (cloud.settings) state.settings = Object.assign({}, DEFAULT_SETTINGS, cloud.settings);
       if (cloud.academicYears && cloud.academicYears.length > 0) state.academicYears = cloud.academicYears;
       if (cloud.yearArchives) state.yearArchives = cloud.yearArchives;
+      const cloudCleaned = cleanupLegacyP6NovAttendance(P6_NOV_CLEANUP_CLOUD_KEY);
       saveLocalData(true);
+      if (cloudCleaned) syncToSupabase(true);
       if (typeof renderActiveView === 'function') renderActiveView();
       updateSyncStatus(true, 'เชื่อมต่อ Supabase แล้ว (ข้อมูลอัปเดต)');
     } else {
